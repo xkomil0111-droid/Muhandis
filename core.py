@@ -29,6 +29,7 @@ import traceback
 import uuid
 import zipfile
 from datetime import datetime
+from dotenv import load_dotenv
 
 try:
     import rarfile
@@ -49,11 +50,25 @@ try:
 except ImportError:
     BOT_AVAILABLE = False
 
-TOKEN = "********"  # O'zingizning bot tokeningizni shu yerga yozing
+TOKEN = os.getenv("BOT_TOKEN")  # O'zingizning bot tokeningizni shu yerga yozing
 
 # ------------------------------------------------------------------
 # Bazaning manzili (DB_PATH)
 # ------------------------------------------------------------------
+# Odatda dastur o'zi turgan papkadagi database.db faylini ishlatadi.
+# Lekin bir nechta kompyuter (masalan monoblok + noutbuklar) bitta
+# umumiy bazadan foydalanishi kerak bo'lsa, config.txt fayliga
+# tarmoqdagi umumiy papka manzilini (masalan
+# \\MONOBLOK-PC\Muhandis\database.db) yozib qo'yish kifoya - dastur
+# birinchi navbatda o'sha manzilni tekshiradi.
+# config.txt fayli har bir kompyuterda alohida bo'lishi mumkin, shuning
+# uchun manzilni o'zgartirish uchun kodni tahrirlash shart emas.
+#
+# MUHIM (.exe uchun): PyInstaller --onefile bilan yig'ilganda __file__
+# haqiqiy .exe turgan joyni emas, vaqtinchalik ochilgan papkani
+# ko'rsatadi. Shuning uchun "frozen" holatda config.txt/database.db ni
+# sys.executable turgan papkadan (ya'ni .exe faylning o'zi turgan
+# joydan) qidiramiz.
 if getattr(sys, "frozen", False):
     _APP_DIR = os.path.dirname(os.path.abspath(sys.executable))
 else:
@@ -61,6 +76,11 @@ else:
 
 _CONFIG_PATH = os.path.join(_APP_DIR, "config.txt")
 
+# Boshqa modullar (masalan main.py) uchun ochiq nom - bu doim SHU
+# kompyuterning o'zidagi (exe/skript turgan) papkani bildiradi, DB_PATH
+# tarmoqdagi umumiy joyni ko'rsatsa ham. session.txt kabi "faqat shu
+# kompyuterga tegishli" fayllar shu papkada saqlanishi kerak, tarmoq
+# papkasida EMAS.
 LOCAL_APP_DIR = _APP_DIR
 
 
@@ -232,25 +252,12 @@ def init_db():
     if cursor.fetchone()[0] == 0:
         initial_materials = [
             ("20 x 20", "", 1.0, 0.0, "Бумага", "шт"),
-            ("17 x 17", "", 1.0, 0.0, "Бумага", "шт"),
             ("30x300 S20", "", 13000.0, 0.0, "Риббон", "шт"),
         ]
         cursor.executemany(
             "INSERT INTO ribbons (name, description, capacity, spent, m_type, unit) VALUES (?, ?, ?, ?, ?, ?)",
             initial_materials,
         )
-    else:
-        # ----------------------------------------------------------
-        # Migratsiya: mavjud bazaga "17 x 17" stikerini qo'shish
-        # (agar hali mavjud bo'lmasa). Bu yangi funksiya uchun kerak.
-        # ----------------------------------------------------------
-        cursor.execute("SELECT COUNT(*) FROM ribbons WHERE name = '17 x 17'")
-        if cursor.fetchone()[0] == 0:
-            cursor.execute(
-                "INSERT INTO ribbons (name, description, capacity, spent, m_type, unit) VALUES (?, ?, ?, ?, ?, ?)",
-                ("17 x 17", "Stiker 17x17 mm", 1.0, 0.0, "Бумага", "шт"),
-            )
-            print("[INFO] Migratsiya: '17 x 17' stikeri ribbons jadvaliga qo'shildi.")
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS users (
@@ -267,7 +274,9 @@ def init_db():
         )
 
     # ------------------------------------------------------------
-    # Migratsiya: orders jadvaliga original_name ustuni
+    # Migratsiya: orders jadvaliga original_name ustuni (fayl nomi
+    # ekranda ko'rinishi uchun, file_name esa haqiqiy diskdagi yo'l
+    # bo'lib qoladi)
     # ------------------------------------------------------------
     cursor.execute("PRAGMA table_info(orders)")
     order_columns = [info[1] for info in cursor.fetchall()]
@@ -288,6 +297,10 @@ INCOMING_DIR = os.path.join(os.path.dirname(DB_PATH), "incoming_orders")
 try:
     os.makedirs(INCOMING_DIR, exist_ok=True)
 except Exception:
+    # Tarmoq papkasi vaqtincha mavjud bo'lmasa yoki ruxsat yetishmasa ham
+    # (masalan Windows hali SMB ulanishini autentifikatsiya qilmagan bo'lsa),
+    # dastur (ayniqsa GUI) shu yerda qulab tushmasin - shunchaki ogohlantiramiz.
+    # Bot ishlayotgan bo'lsa, fayl kelganda qayta urinib ko'radi.
     print(f"[OGOHLANTIRISH] '{INCOMING_DIR}' papkasini yaratib bo'lmadi (tarmoq/ruxsat muammosi bo'lishi mumkin).")
     traceback.print_exc()
 
@@ -323,6 +336,8 @@ def extract_gtin_quantities(csv_path: str):
     """CSV fayldan GTIN bo'yicha nechta kod uchraganini hisoblaydi: {gtin: soni}."""
     counts = {}
     for raw_line in read_lines_any_encoding(csv_path):
+        # Qatordagi ichki vergul (seriya kodi tarkibida) CSV ustuni sifatida
+        # noto'g'ri bo'linib ketmasligi uchun butun qatorni bitta kod deb olamiz
         parsed = parse_gs1_line(raw_line)
         if parsed:
             gtin, _serial = parsed
@@ -353,9 +368,11 @@ def create_orders_from_csv(csv_path: str, original_display_name: str):
     if not counts:
         return []
 
+    # Fayl nomini xavfsiz holatga keltiramiz, lekin uuid QO'SHMAYMIZ
     safe_name = re.sub(r"[^\w.\-]+", "_", original_display_name)
     stored_path = os.path.join(INCOMING_DIR, safe_name)
 
+    # Agar bir xil nomli fayl oldindan bo'lsa, xatolik chiqmasligi uchun nusxalaymiz
     shutil.copy(csv_path, stored_path)
 
     results = []
@@ -365,6 +382,7 @@ def create_orders_from_csv(csv_path: str, original_display_name: str):
         product_name, client_name = lookup_nomenclature(gtin)
         is_known = product_name != "Noma'lum mahsulot"
 
+        # Bazaga safe_name (ya'ni o'zingiz qo'ygan asl nom) ni yozamiz
         cursor.execute(
             """INSERT INTO orders (client_name, file_name, original_name, gtin, quantity, product_name, status)
                VALUES (?, ?, ?, ?, ?, ?, 'new')""",
@@ -500,6 +518,7 @@ def run_telegram_bot():
         print("[INFO] Telegram bot ishga tushdi (aiogram v3)...")
         loop.run_until_complete(dp.start_polling(bot))
     except Exception as e:
+        # Bot ishlamasa ham desktop dastur ishlashda davom etadi
         print(f"[WARNING] Telegram botni ishga tushirishda xatolik: {e}")
         print(
             "[MASLAHAT] Agar xato 'aiogram' versiyasi bilan bog'liq bo'lsa: "
