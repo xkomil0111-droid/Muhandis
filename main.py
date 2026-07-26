@@ -510,6 +510,75 @@ class MainWindow(QMainWindow):
             self.selected_output_folder = dir_path
             QMessageBox.information(self, "Info", f"Papka tanlandi:\n{dir_path}")
 
+    def ask_sticker_type(self):
+        """Foydalanuvchidan qaysi stiker turini tanlashni so'raydi.
+        Qaytarish: (sticker_name, ribbon_name, ribbon_per_codes) yoki None (bekor qilinsa)"""
+        dialog = QDialog(self)
+        dialog.setWindowTitle(
+            "Stiker turini tanlang" if self.current_lang == "uz" else "Выберите тип стикера"
+        )
+        dialog.setFixedSize(400, 200)
+        dialog.setStyleSheet("""
+            QDialog { background-color: #f4f6f9; }
+            QLabel { font-size: 14px; color: #2f3640; font-weight: bold; }
+            QPushButton { 
+                font-size: 14px; 
+                background-color: #4f46e5; 
+                color: white; 
+                border: none; 
+                padding: 12px 24px; 
+                border-radius: 8px; 
+                font-weight: bold; 
+                min-width: 150px;
+            }
+            QPushButton:hover { background-color: #4338ca; }
+        """)
+        
+        layout = QVBoxLayout(dialog)
+        layout.setSpacing(15)
+        layout.setContentsMargins(30, 30, 30, 30)
+        
+        label = QLabel(
+            "Qaysi stikerga yuklab olmoqchisiz?" if self.current_lang == "uz" 
+            else "На какой стикер хотите скачать?"
+        )
+        label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(label)
+        
+        btn_layout = QHBoxLayout()
+        btn_layout.setSpacing(15)
+        
+        result = {"sticker": None, "ribbon": None, "ratio": None}
+        
+        btn_20x20 = QPushButton("20 x 20")
+        btn_20x20.clicked.connect(lambda: self._on_sticker_selected(dialog, result, "20 x 20", "30x300 S20", 13000))
+        btn_layout.addWidget(btn_20x20)
+        
+        btn_17x17 = QPushButton("17 x 17")
+        btn_17x17.setStyleSheet("background-color: #00b894;")
+        btn_17x17.clicked.connect(lambda: self._on_sticker_selected(dialog, result, "17 x 17", "30x300 S20", 13000))
+        btn_layout.addWidget(btn_17x17)
+        
+        layout.addLayout(btn_layout)
+        
+        cancel_btn = QPushButton(
+            "Bekor qilish" if self.current_lang == "uz" else "Отмена"
+        )
+        cancel_btn.setStyleSheet("background-color: #6b7280; min-width: 100px;")
+        cancel_btn.clicked.connect(dialog.reject)
+        layout.addWidget(cancel_btn, alignment=Qt.AlignCenter)
+        
+        if dialog.exec() == QDialog.Accepted and result["sticker"]:
+            return result["sticker"], result["ribbon"], result["ratio"]
+        return None
+
+    def _on_sticker_selected(self, dialog, result, sticker_name, ribbon_name, ratio):
+        """Stiker tanlanganda natijani saqlab, dialogni yopadi."""
+        result["sticker"] = sticker_name
+        result["ribbon"] = ribbon_name
+        result["ratio"] = ratio
+        dialog.accept()
+
     def ensure_output_folder(self):
         """Chiqish (yuklab olish) papkasi hali tanlanmagan bo'lsa, papka tanlash
         oynasini avtomatik ochadi. Bir marta tanlangan papka dastur ochiq turgan
@@ -673,9 +742,13 @@ class MainWindow(QMainWindow):
         if not self.ensure_output_folder():
             return
 
-        sticker_name = "20 x 20"
-        ribbon_name = "30x300 S20"
-        required_ribbon = round(qty / 13000.0, 2)
+        # Stiker turini tanlash
+        sticker_choice = self.ask_sticker_type()
+        if not sticker_choice:
+            return
+        
+        sticker_name, ribbon_name, ribbon_ratio = sticker_choice
+        required_ribbon = round(qty / float(ribbon_ratio), 2)
 
         msg = (
             f"<b>{'Sarf qilinadigan material:' if self.current_lang == 'uz' else 'Расход материалов для заказа:'}</b><br><br>"
@@ -792,9 +865,13 @@ class MainWindow(QMainWindow):
             )
             return
 
-        sticker_name = "20 x 20"
-        ribbon_name = "30x300 S20"
-        required_ribbon = round(total_stickers / 13000.0, 2)
+        # Stiker turini tanlash
+        sticker_choice = self.ask_sticker_type()
+        if not sticker_choice:
+            return
+        
+        sticker_name, ribbon_name, ribbon_ratio = sticker_choice
+        required_ribbon = round(total_stickers / float(ribbon_ratio), 2)
 
         msg = (
             f"<b>{'Sarf qilinadigan jami materiallar:' if self.current_lang == 'uz' else 'Общий расход материалов:'}</b><br><br>"
@@ -854,7 +931,7 @@ class MainWindow(QMainWindow):
                 return
 
             if claimed_qty_total:
-                claimed_ribbon = round(claimed_qty_total / 13000.0, 2)
+                claimed_ribbon = round(claimed_qty_total / float(ribbon_ratio), 2)
                 self.save_material_usage(sticker_name, claimed_qty_total, ribbon_name, claimed_ribbon)
 
             if skipped_count:
@@ -893,11 +970,12 @@ class MainWindow(QMainWindow):
         try:
             conn = sqlite3.connect(DB_PATH)
             cursor = conn.cursor()
+            # Stiker nomiga qarab to'g'ri yozuvni yangilaymiz
             cursor.execute(
-                "UPDATE ribbons SET spent = spent + ? WHERE name = '20 x 20'", (sticker_qty,)
+                "UPDATE ribbons SET spent = spent + ? WHERE name = ?", (sticker_qty, sticker_name)
             )
             cursor.execute(
-                "UPDATE ribbons SET spent = spent + ? WHERE name = '30x300 S20'", (ribbon_qty,)
+                "UPDATE ribbons SET spent = spent + ? WHERE name = ?", (ribbon_qty, ribbon_name)
             )
             conn.commit()
             conn.close()
@@ -911,10 +989,10 @@ class MainWindow(QMainWindow):
             conn = sqlite3.connect(DB_PATH)
             cursor = conn.cursor()
             cursor.execute(
-                "UPDATE ribbons SET spent = MAX(0, spent - ?) WHERE name = '20 x 20'", (sticker_qty,)
+                "UPDATE ribbons SET spent = MAX(0, spent - ?) WHERE name = ?", (sticker_qty, sticker_name)
             )
             cursor.execute(
-                "UPDATE ribbons SET spent = MAX(0, spent - ?) WHERE name = '30x300 S20'", (ribbon_qty,)
+                "UPDATE ribbons SET spent = MAX(0, spent - ?) WHERE name = ?", (ribbon_qty, ribbon_name)
             )
             conn.commit()
             conn.close()
@@ -1350,9 +1428,13 @@ class MainWindow(QMainWindow):
             )
             return
 
-        sticker_name = "20 x 20"
-        ribbon_name = "30x300 S20"
-        required_ribbon = round(qty / 13000.0, 2)
+        # Stiker turini tanlash
+        sticker_choice = self.ask_sticker_type()
+        if not sticker_choice:
+            return
+        
+        sticker_name, ribbon_name, ribbon_ratio = sticker_choice
+        required_ribbon = round(qty / float(ribbon_ratio), 2)
 
         msg = (
             f"<b>{'Sarflangandan ayiriladi:' if self.current_lang == 'uz' else 'Будет вычтено из расхода:'}</b><br><br>"
