@@ -470,7 +470,7 @@ class MainWindow(QMainWindow):
         # Buyurtmalar endi klient bo'yicha guruhlab (papka kabi ochilib-yopilib)
         # ko'rsatiladi, shuning uchun oddiy jadval o'rniga QTreeWidget ishlatamiz.
         self.orders_table = QTreeWidget()
-        self.orders_table.setColumnCount(7)
+        self.orders_table.setColumnCount(8)
         self.orders_table.setHeaderLabels([
             "Tanlash",
             "ID",
@@ -479,6 +479,7 @@ class MainWindow(QMainWindow):
             tr("qty_col", self.current_lang),
             tr("product_col", self.current_lang),
             tr("client", self.current_lang),
+            "Qabul vaqti" if self.current_lang == "uz" else "Дата приёма",
         ])
         header = self.orders_table.header()
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
@@ -1052,6 +1053,17 @@ class MainWindow(QMainWindow):
         filter_layout.addWidget(self.date_from)
         filter_layout.addWidget(QLabel(tr("period_to", self.current_lang)))
         filter_layout.addWidget(self.date_to)
+
+        # GTIN qidiruv + Sana + Qidirish tugmasi (user talabi)
+        self.completed_gtin_input = QLineEdit()
+        self.completed_gtin_input.setPlaceholderText("GTIN...")
+        filter_layout.addWidget(QLabel("GTIN:"))
+        filter_layout.addWidget(self.completed_gtin_input)
+
+        search_btn = QPushButton("Qidirish" if self.current_lang == "uz" else "Поиск")
+        search_btn.clicked.connect(self.load_completed_orders)
+        filter_layout.addWidget(search_btn)
+
         refresh_btn = QPushButton(tr("refresh", self.current_lang))
         refresh_btn.clicked.connect(self.load_completed_orders)
         filter_layout.addWidget(refresh_btn)
@@ -1095,9 +1107,14 @@ class MainWindow(QMainWindow):
                     WHERE status = 'completed'
                       AND completed_at >= ?
                       AND completed_at < ?
-                    ORDER BY completed_at DESC, id DESC
                     """
-            cursor.execute(query, (d_from, d_to))
+            params = [d_from, d_to]
+            gtin_filter = self.completed_gtin_input.text().strip() if hasattr(self, "completed_gtin_input") else ""
+            if gtin_filter:
+                query += " AND gtin LIKE ?"
+                params.append(f"%{gtin_filter}%")
+            query += " ORDER BY completed_at DESC, id DESC"
+            cursor.execute(query, params)
             rows = cursor.fetchall()
             conn.close()
 
